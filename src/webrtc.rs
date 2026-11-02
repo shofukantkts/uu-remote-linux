@@ -877,6 +877,11 @@ impl WebRtcSession {
                     if state==RTCPeerConnectionState::Connected {session.connected();}
                     if matches!(state,RTCPeerConnectionState::Closed|RTCPeerConnectionState::Failed|RTCPeerConnectionState::Disconnected) {session.disconnected();}
                 }
+                if state == RTCPeerConnectionState::Connected {
+                    crate::assist::update_session_latency(true, None, None, None, None);
+                } else if matches!(state, RTCPeerConnectionState::Closed | RTCPeerConnectionState::Failed | RTCPeerConnectionState::Disconnected) {
+                    crate::assist::update_session_latency(false, None, None, None, None);
+                }
                 if state == RTCPeerConnectionState::Connected && !notified.swap(true, std::sync::atomic::Ordering::AcqRel) {
                     tokio::spawn(async move {
                     let ctx = ctx.lock().await.clone();
@@ -958,6 +963,9 @@ impl WebRtcSession {
                             let rtt=if r.last_sender_report!=0&&elapsed<65536*30 {Some(f64::from(elapsed)*1000./65536.)}else{None};
                             if log_now {
                                 log::info!("Video receiver report: ssrc={} last_sequence={} lost={} fraction_lost={} rtcp_rtt_ms={:?}",r.ssrc,r.last_sequence_number,r.total_lost,r.fraction_lost,rtt);
+                            }
+                            if let Some(rtt_ms) = rtt {
+                                crate::assist::update_session_latency(true, Some(rtt_ms), None, None, Some(r.total_lost as u64));
                             }
                             // The viewer's own 自动清晰度 preset stays the ceiling; a real loss burst
                             // or a swollen round trip is the only thing that lowers it.
@@ -2331,6 +2339,12 @@ impl WebRtcSession {
                                             }
                                         }
                                         log::info!("Viewer delay/frame numeric metrics: {:?}",nums);
+                                        let viewer_delay = nums.iter()
+                                            .find(|(k, _)| k.ends_with("avg_delay_ms_interval") || k.ends_with("avg_jitter_buffer_ms_interval") || k.ends_with("avg_current_delay_ms_interval"))
+                                            .map(|(_, v)| *v);
+                                        if let Some(delay) = viewer_delay {
+                                            crate::assist::update_session_latency(true, None, Some(delay), None, None);
+                                        }
                                     }
 
                                     // 检查是否有 ping 或握手请求并回应
